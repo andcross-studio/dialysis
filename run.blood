@@ -1,0 +1,309 @@
+/// The command a project's own rules become: `run` from its `main`.
+///
+///   <rules> DIR [--today FILE] [--json]     judges the workspace at DIR; an offence that is in FILE may stand, and FILE only shrinks
+///                                           with any of these, --head FILE is the list this one came from, and may not be exceeded
+///   <rules> DIR --owe PLACE                 all that one file or folder owes, listed in FILE or not. 0 whatever it finds
+///   <rules> DIR --prove SCRATCH             tries each rule's examples, in a copy of the code: SCRATCH is new, empty, or made by this before
+///   <rules> DIR --today FILE --begin RULE   lists the offences of a rule that is new
+///   <rules> DIR --today FILE --moved RULE OLD NEW      an offence is elsewhere or renamed, each `file:name`: one line for one line
+namespace dialysis
+
+/// `outside`: the names from elsewhere that the rules ask about. `skip`: places in the workspace that no rule judges.
+pub struct Project { pub rules: Vec<Rule>, pub refusals: Vec<Refusal> = [], pub excepts: Vec<Except> = [], pub outside: Vec<str> = [], pub skip: Vec<str> = [] }
+
+fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(s) } }
+
+fn words(why: str, fix: str, see: str) needs { std.sys.Stdio } {
+    say("  why: $why")
+    say("  fix: $fix")
+    say("  see: $see\n")
+}
+
+/// The compiler's own errors, and ours beneath them.
+fn explain(p: Project, why: str) needs { std.sys.Stdio } {
+    say(why.trim())
+    for r in p.refusals { if why.contains(r.code) && why.contains(r.about) { words(r.why, r.fix, r.see) } }
+}
+
+fn show(found: [Finding], rules: [Rule], json: bool) needs { std.sys.Stdio } {
+    if json {
+        let all = [Told { rule: rules[f.rule].name.clone(), name: f.name.clone(), file: f.file.clone(), line: f.line, message: f.what.clone(), why: rules[f.rule].why.clone(), fix: rules[f.rule].fix.clone(), see: rules[f.rule].see.clone() } for f in found]
+        say(std.json.encode(Report { count: all.len(), findings: move all }))
+        return
+    }
+    for i in 0..rules.len() {
+        let any = false
+        for f in found {
+            if f.rule != i { continue }
+            any = true
+            say("${f.file}:${f.line}: warning lint[${rules[i].name}] ${if f.name == f.file { "this file" } else { "`${f.name}`" }} ${f.what}")
+        }
+        if any { words(rules[i].why, rules[i].fix, rules[i].see) }
+    }
+}
+
+@derive(std.Json)
+struct Told { rule: str, name: str, file: str, line: u64, message: str, why: str, fix: str, see: str }
+
+@derive(std.Json)
+struct Report { count: u64, findings: Vec<Told> }
+
+fn after(args: [str], flag: str) -> str {
+    for i in 0..args.len() { if args[i] == flag && i + 1 < args.len() { return args[i + 1].clone() } }
+    ""
+}
+
+fn has(args: [str], flag: str) -> bool {
+    for a in args { if a == flag { return true } }
+    false
+}
+
+const ONE: [str; 5] = ["--today", "--head", "--owe", "--prove", "--begin"]
+
+/// What is wrong with the words after DIR. One that isn't known, or lacks its own, is never passed over: the run would seem to have done it.
+fn misused(args: [str]) -> Option<str> {
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        let takes: u64 = if a == "--json" { 0 } else if a == "--moved" { 3 } else { 1 }
+        if takes == 1 && !among(ONE, a) { return .Some("`$a` isn't known here") }
+        for k in 1..takes + 1 {
+            if i + k >= args.len() || args[i + k].is_empty() || args[i + k].starts_with("--") { return .Some(if takes == 3 { "--moved RULE OLD_FILE:NAME NEW_FILE:NAME" } else { "$a needs a word after it" }) }
+        }
+        i += takes + 1
+    }
+    if (has(args, "--begin") || has(args, "--moved")) && !has(args, "--today") { return .Some("--begin and --moved change a list: say which, with --today FILE") }
+    .None
+}
+
+fn io(path: str, kind: std.sys.IoKind) -> Unread { Unread { why: "$path: ${kind.message()}" } }
+
+fn load(path: str) -> str needs { std.sys.Fs } fails { Unread } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail io(path, kind)
+        std.Malformed { .. } => fail Unread { why: "$path isn't text" }
+    }
+}
+
+fn save(path: str, text: str) needs { std.sys.Fs } fails { Unread } { std.sys.write_text(path, text) catch { std.sys.IoError { kind, .. } => fail io(path, kind) } }
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } fails { Unread } { std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail io(path, kind) } }
+
+/// The list at `file`. What isn't one is never read as an empty one, for the list is written back shorter.
+fn list_at(file: str, new: bool) -> str needs { std.sys.Fs } fails { Unread } {
+    if !is_there(file)? {
+        if new { return "" }
+        fail Unread { why: "there is no list at $file. To make one, say --today $file --begin RULE, once for each rule" }
+    }
+    let text = load(file)?
+    if !is_list(text) { fail Unread { why: "$file isn't a list of offences, so it was left as it is" } }
+    text
+}
+
+/// The exit status: 0 all is well, 1 something was found, 2 the code couldn't be judged.
+pub fn run(p: Project, args: [str]) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 {
+        say("usage: DIR [--today FILE [--head FILE]] [--json] | DIR --owe PLACE | DIR --prove SCRATCH | DIR --today FILE --begin RULE | DIR --today FILE --moved RULE OLD NEW")
+        return 2
+    }
+    if misused(args) is .Some(why) {
+        say("error: $why")
+        return 2
+    }
+    try {
+        let scratch = after(args, "--prove")
+        if !scratch.is_empty() { return prove(p, args[0], scratch)? }
+        let c = read(args[0], p.outside)?
+        let found = judge(c, p.rules, p.skip)
+        let wrong = excuse(mut found, p.rules, p.excepts)
+        let place = after(args, "--owe")
+        if !place.is_empty() { return owe(c, p, found, place) }
+        let file = after(args, "--today")
+        let today = if file.is_empty() { "" } else { list_at(file, has(args, "--begin"))? }
+        let head = after(args, "--head")
+        if !head.is_empty() { head = list_at(head, false)? }
+        if has(args, "--begin") || has(args, "--moved") {
+            let i: u64 = 0
+            while args[i] != "--moved" && i + 1 < args.len() { i += 1 }
+            let list = if has(args, "--begin") { begin(found, p.rules, today, after(args, "--begin")) } else { moved(found, p.rules, today, head, args[i + 1], args[i + 2], args[i + 3]) }
+            return match list {
+                .Ok(text) => {
+                    save(file, text)?
+                    say(if has(args, "--begin") { "${after(args, "--begin")} has begun. ${tally(found, p.rules, text)}" } else { "moved, one for one: ${args[i + 1]}, ${args[i + 2]} is now ${args[i + 3]}" })
+                    0
+                }
+                .Err(why) => {
+                    say("error: $why")
+                    2
+                }
+            }
+        }
+        if !file.is_empty() && has(args, "--head") { for w in risen(today, head) { wrong.push(w.clone()) } }
+        let (over, kept) = ratchet(found, p.rules, today)
+        show(over, p.rules, has(args, "--json"))
+        if over.len() > 0 && !has(args, "--json") { say("An old offence that only moved, or has a new name, is told with --moved RULE OLD_FILE:NAME NEW_FILE:NAME") }
+        for w in wrong { say("warning: $w") }
+        let total = tally(found, p.rules, today)
+        if !has(args, "--json") && (over.len() > 0 || wrong.len() > 0) { say("${over.len()} new. $total") }
+        if over.len() > 0 || wrong.len() > 0 { return 1 }
+        if kept != today {
+            save(file, kept)?
+            if !has(args, "--json") { say("$file is shorter now, as offences went. Commit it with your change") }
+        }
+        if !has(args, "--json") { say("ok: nothing new. $total") }
+        0
+    } catch {
+        Unread { why, refused } => {
+            if refused { explain(p, why) } else { say("error: $why") }
+            2
+        }
+    }
+}
+
+/// `place` as an agent would write it: "app/page.blood", "app/", or the path from further up.
+fn owe(c: Code, p: Project, found: [Finding], place: str) -> u8 needs { std.sys.Stdio } {
+    let known = false
+    for d in c.defs { if at_place(d.file, place) { known = true } }
+    if !known {
+        say("error: no code at $place")
+        return 2
+    }
+    let its = [f.clone() for f in found if at_place(f.file, place)]
+    show(its, p.rules, false)
+    say("$place owes ${its.len()} of the ${offences(found.len())} to go")
+    0
+}
+
+fn at_place(file: str, place: str) -> bool { file == place || place.ends_with("/$file") || place.ends_with("/") && is_in(file, [place.clone()]) }
+
+/// Whether folder `a` is `b` or lies inside it, going up by `..` as the system does, so that a link hides nothing. Where the system gives a
+/// folder no identity it can't be told, and that is refused.
+fn within(a: str, b: str) -> bool needs { std.sys.Fs } fails { Unread } {
+    let target = identity(b)?
+    let here = "$a/."
+    let last = identity(here)?
+    loop {
+        if last == target { return true }
+        here.push("/..")
+        let up = identity(here)?
+        if up == last { return false }
+        last = up
+    }
+}
+
+fn identity(path: str) -> std.sys.FileId needs { std.sys.Fs } fails { Unread } {
+    let st = std.sys.Fs.stat("$path/.") catch { std.sys.IoError { kind, .. } => fail io(path, kind) }
+    let .Some(id) = st.file_id() else { fail Unread { why: "$path: this file system can't say which folder it is" } }
+    id
+}
+
+const MARK: str = ".dialysis-scratch"
+
+/// Makes `to` ours to empty, or says why it can't be: a `.blood` file there that isn't in the copy is deleted, so it must be a folder that
+/// is new, empty or made by this before, and never one that is, holds or lies inside the code. Until all of that is known, nothing is touched.
+fn claim(dir: str, to: str) needs { std.sys.Fs } fails { Unread } {
+    let there = is_there(to)?
+    // a folder that isn't there yet will be where the nearest one that is there is
+    let near = to.clone()
+    while !is_there(near)? {
+        let up = std.path.parent(near) ?? "."
+        near = if up.is_empty() { "." } else { up }
+    }
+    if !there && near != "." && to[near.len()..to.len()].contains("..") || !there && near == "." && to.contains("..") { fail Unread { why: "$to: say where that is without `..` after a folder that isn't there" } }
+    if within(near, dir)? || there && within(dir, to)? { fail Unread { why: "$to is, holds or lies inside the code being judged, and --prove empties its folder. Name one elsewhere. Nothing was touched" } }
+    if there {
+        let all = std.sys.Fs.list(to) catch { std.sys.IoError { kind, .. } => fail io(to, kind) }
+        let ours = false
+        for e in all { if e.name == MARK { ours = true } }
+        if ours { return }
+        if all.len() > 0 { fail Unread { why: "$to has files in it that --prove didn't make, and it empties its folder. Name a new one. Nothing was touched" } }
+    }
+    std.sys.Fs.make_dir_all(to) catch { std.sys.IoError { kind, .. } => fail io(to, kind) }
+    save("$to/$MARK", "Dialysis made this folder to try its rules in. It deletes and writes here as it likes.\n")?
+}
+
+/// Every `.blood` file under `at` in `dir`, by its path from there. Folders that begin with a dot are Blood's own and git's.
+fn walk(dir: str, at: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("$dir/$at")? {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir { walk(dir, "$at${e.name}/", mut out)? } else if e.name.ends_with(".blood") { out.push("$at${e.name}") }
+    }
+}
+
+/// Writes a scratch file. `std.sys.write_text` waits twice for the disk to have it safe, which on a busy one took a minute for a copy of the code.
+fn jot(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+/// Makes `to` hold these files and no other. One that is there already as it should be isn't touched, as Blood looks again at whatever was
+/// written.
+fn mirror(files: Map<str, str>, to: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(to)?
+    let there: Vec<str> = []
+    walk(to, "", mut there)?
+    for f in there { if !files.contains(f) { std.sys.Fs.remove("$to/$f")? } }
+    for f in files.keys_view() {
+        let text = files.lookup(f) ?? ""
+        if there.contains(f) && std.sys.Fs.read_text("$to/$f")? == text { continue }
+        std.sys.Fs.make_dir_all("$to/${std.path.parent(f) ?? ""}")?
+        jot("$to/$f", text)?
+    }
+}
+
+fn prove(p: Project, dir: str, to: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Unread } {
+    try { proved(p, dir, to)? } catch {
+        Unread { why, refused } => fail Unread { why, refused }
+        std.sys.IoError { kind, path } => fail io(path, kind)
+        std.Malformed { .. } => fail Unread { why: "a file in $dir isn't text" }
+    }
+}
+
+fn proved(p: Project, dir: str, to: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Unread, std.sys.IoError, std.Malformed } {
+    for at in [r.at.clone() for r in p.rules] { if at.starts_with("/") || at.contains("..") { fail Unread { why: "a rule's `at` is `$at`: it must be a place inside the code" } } }
+    for at in [r.at.clone() for r in p.refusals] { if at.starts_with("/") || at.contains("..") { fail Unread { why: "a refusal's `at` is `$at`: it must be a place inside the code" } } }
+    claim(dir, to)?
+    let files: Map<str, str> = Map.new()
+    let names: Vec<str> = []
+    walk(dir, "", mut names)?
+    for n in names { files.insert(n.clone(), std.sys.Fs.read_text("$dir/$n")?) }
+    for r in p.rules {
+        files.insert("${r.at}_bad.blood", r.bad.clone())
+        files.insert("${r.at}_good.blood", r.good.clone())
+    }
+    mirror(files, to)?
+    let failed: u64 = 0
+    let c = read(to, p.outside)?
+    let found = judge(c, p.rules, p.skip)
+    for i in 0..p.rules.len() {
+        let r = p.rules[i]
+        let caught = false
+        for f in found {
+            if f.file == "${r.at}_bad.blood" && f.rule == i { caught = true }
+            if f.file == "${r.at}_good.blood" {
+                failed += 1
+                say("FAILED: ${r.name}'s good example is an offence: ${p.rules[f.rule].name}, `${f.name}` ${f.what}")
+            }
+        }
+        if !caught {
+            failed += 1
+            say("FAILED: ${r.name} doesn't find its bad example")
+        }
+    }
+    // all that must be refused, in one check: each in a file of its own, with an error of its own
+    for r in p.refusals { jot("$to/${r.at}_bad.blood", r.bad)? }
+    let out = blood(to, ["check", "--all-errors"])?
+    for r in p.refusals { std.sys.Fs.remove("$to/${r.at}_bad.blood")? }
+    let errors = "\n${text(out.stdout)}\n${text(out.stderr)}".split("\n[")
+    for r in p.refusals {
+        let said = false
+        for e in errors { if e.contains(r.code) && e.contains(r.about) && e.contains("${r.at}_bad.blood") { said = true } }
+        if !said {
+            failed += 1
+            say("FAILED: the compiler doesn't refuse ${r.at}_bad.blood with ${r.code}, ${r.about}: ${text(out.stdout)}${text(out.stderr)}")
+        }
+    }
+    say("${p.rules.len()} rules and ${p.refusals.len()} refusals tried by their examples: $failed failed")
+    if failed == 0 { 0 } else { 1 }
+}

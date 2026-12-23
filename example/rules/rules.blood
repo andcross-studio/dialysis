@@ -1,0 +1,47 @@
+namespace rules
+
+const LAYERS: [dialysis.Layer; 3] = [
+    dialysis.Layer { name: "theme", holds: "theme/", uses: "" }
+    dialysis.Layer { name: "page", holds: "page/", uses: "theme" }
+    dialysis.Layer { name: "host", holds: "host/", uses: "theme page" }
+]
+
+fn no_clock(c: dialysis.Code, d: dialysis.Def) -> Option<str> { c.names(d, ["std.sys.Clock"]) }
+fn no_ink(c: dialysis.Code, d: dialysis.Def) -> Option<str> { c.makes(d, "garden.theme.Ink") }
+fn layer(c: dialysis.Code, d: dialysis.Def) -> Option<str> { if d.kind == "file" { .None } else { c.strays(d, LAYERS) } }
+
+fn all() -> Vec<dialysis.Rule> {
+    [
+        dialysis.Rule {
+            name: "clock", find: no_clock, home: "host/"
+            why: "A test can't choose what day it is."
+            fix: "Take the day as an argument, `today: u64`."
+            see: "`list` in page/page.blood."
+            at: "page/clock"
+            bad: "namespace garden.page\npub fn clock_bad() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }\n"
+            good: "namespace garden.page\npub fn clock_good(today: u64) -> u64 { today + 1 }\n"
+        }
+        dialysis.Rule {
+            name: "colour", find: no_ink, home: "theme/"
+            why: "A colour made on a page is missed when the theme changes."
+            fix: "Use `garden.theme.calm()` or `alarm()`, or add one to theme/theme.blood."
+            see: "`list` in page/page.blood."
+            at: "page/colour"
+            bad: "namespace garden.page\npub fn colour_bad() -> garden.theme.Ink { garden.theme.Ink { rgb: 1 } }\n"
+            good: "namespace garden.page\npub fn colour_good() -> garden.theme.Ink { garden.theme.calm() }\n"
+        }
+        dialysis.Rule {
+            name: "layer", find: layer
+            why: "The theme is used by everything, so it can't lean on a page."
+            fix: "Move what both need down into theme/, or hand it in as an argument."
+            see: "`paint` in theme/theme.blood: it is given its words."
+            at: "theme/layer"
+            bad: "namespace garden.theme\npub fn layer_bad() -> str { garden.page.title() }\n"
+            good: "namespace garden.theme\npub fn layer_good(title: str) -> str { garden.theme.paint(title, garden.theme.calm()) }\n"
+        }
+    ]
+}
+
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    dialysis.run(dialysis.Project { rules: all(), outside: ["std.sys.*"] }, std.os.args())
+}

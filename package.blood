@@ -1,0 +1,2 @@
+/// Dialysis: your own architecture rules for Blood, over code the compiler has resolved.
+Package { name: "dialysis", src: ".", caps: [.Fs, .Process, .Stdio] }

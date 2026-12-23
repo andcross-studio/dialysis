@@ -1,0 +1,12 @@
+/// The app's colours, and the only place that makes one.
+namespace garden.theme
+
+pub struct Ink { pub rgb: u32 }
+
+pub fn calm() -> Ink { Ink { rgb: 0x2E6B3F } }
+pub fn alarm() -> Ink { Ink { rgb: 0xB3261E } }
+
+/// Text in a colour, for a terminal.
+pub fn paint(text: str, ink: Ink) -> str {
+    "\x1b[38;2;${ink.rgb >> 16};${(ink.rgb >> 8) & 255};${ink.rgb & 255}m$text\x1b[0m"
+}

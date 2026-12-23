@@ -1,0 +1,7 @@
+page/page.blood:18: warning lint[clock] `garden.page.is_dry` names `std.sys.Clock`
+  why: A test can't choose what day it is.
+  fix: Take the day as an argument, `today: u64`.
+  see: `list` in page/page.blood.
+
+An old offence that only moved, or has a new name, is told with --moved RULE OLD_FILE:NAME NEW_FILE:NAME
+1 new. 2 offences to go, 1 more than at the start (1): colour 1 of 1

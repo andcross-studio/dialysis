@@ -1,0 +1,189 @@
+/// What a rule is, what it found, and the two ways an offence may stand: an exception with a reason, or today's list, which only shrinks.
+namespace dialysis
+
+/// A rule: a function from a definition to what is wrong with it, or `.None`. The words are for whoever broke it, who has read nothing
+/// else: what is at stake, what to write instead by its real name, and where that is done well.
+pub struct Rule {
+    pub name: str
+    pub find: fn(Code, Def) -> Option<str>
+    /// Where the thing it forbids belongs. Nothing there is asked.
+    pub home: str = ""
+    pub why: str
+    pub fix: str
+    pub see: str
+    /// Two examples, which are the rule's tests: `bad` must be found and `good` must pass every rule. Each is put into a copy of the code, as
+    /// `<at>_bad.blood` and `<at>_good.blood`.
+    pub at: str
+    pub bad: str
+    pub good: str
+}
+
+/// A refusal of the compiler's own that needs our words: shown beneath any that has `code` and `about` in it. `bad` must be refused so.
+pub struct Refusal { pub code: str, pub about: str, pub why: str, pub fix: str, pub see: str, pub at: str, pub bad: str }
+
+/// A definition that may break a rule, and why.
+pub struct Except { pub rule: str, pub who: str, pub because: str }
+
+/// `rule` is where its rule stands among the rules.
+@derive(Eq)
+pub struct Finding { pub rule: u64, pub name: str, pub file: str, pub line: u64, pub what: str }
+
+pub fn judge(c: Code, rules: [Rule], skip: [str]) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for i in 0..rules.len() {
+        let find = rules[i].find
+        let homes = [h.clone() for h in rules[i].home.split(" ") if !h.is_empty()]
+        for d in c.defs {
+            if is_in(d.file, homes) || is_in(d.file, skip) { continue }
+            if find(c, d) is .Some(what) { out.push(Finding { rule: i, name: d.name.clone(), file: d.file.clone(), line: d.line, what: what.clone() }) }
+        }
+    }
+    out
+}
+
+/// Takes the excepted out of `found`; says what is wrong with the exceptions themselves.
+pub fn excuse(mut found: Vec<Finding>, rules: [Rule], excepts: [Except]) -> Vec<str> {
+    let wrong: Vec<str> = []
+    for e in excepts {
+        let was = found.len()
+        found = [f.clone() for f in found if !(f.name == e.who && rules[f.rule].name == e.rule)]
+        if found.len() == was { wrong.push("the exception of `${e.who}` from ${e.rule} is no longer needed: take it out") }
+        if e.because.trim().is_empty() { wrong.push("the exception of `${e.who}` from ${e.rule} gives no reason") }
+    }
+    wrong
+}
+
+/// Today's list, a line each: `rule, file, name` for an offence that was there when its rule came, and `rule, began, how many` for each rule there
+/// has been. An offence that moved or was renamed has a fourth word, `file:name`, where it was. The list only shrinks (`risen` holds that).
+priv struct Line { rule: str, file: str, name: str, from: str, whole: str }
+
+fn lines_of(list: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in list.lines() {
+        let p = l.split("\t")
+        if p.len() >= 3 { out.push(Line { rule: p[0].clone(), file: p[1].clone(), name: p[2].clone(), from: if p.len() > 3 { p[3].clone() } else { "" }, whole: l.clone() }) }
+    }
+    out
+}
+
+/// Whether every line is a line of a list. An empty text is an empty list.
+pub fn is_list(text: str) -> bool {
+    for l in text.lines() { if !l.is_empty() && l.split("\t").len() < 3 { return false } }
+    true
+}
+
+pub fn offences(n: u64) -> str { if n == 1 { "1 offence" } else { "$n offences" } }
+
+fn keyed(rule: str, file: str, name: str) -> str { "$rule\t$file\t$name" }
+fn Line.key(l: Line) -> str { keyed(l.rule, l.file, l.name) }
+fn Line.place(l: Line) -> str { "${l.file}:${l.name}" }
+fn Line.start(l: Line) -> bool { l.file == "began" }
+
+fn written(move lines: Vec<str>) -> str {
+    lines.sort()
+    let all = std.text.join(lines, "\n")
+    if !all.is_empty() { all.push("\n") }
+    all
+}
+
+/// Those found that aren't listed, and the list without what is no longer found.
+pub fn ratchet(found: [Finding], rules: [Rule], today: str) -> (Vec<Finding>, str) {
+    let is = Set.new<str>()
+    let listed = Set.new<str>()
+    let kept: Vec<str> = []
+    for f in found { let _ = is.insert(keyed(rules[f.rule].name, f.file, f.name)) }
+    for l in lines_of(today) {
+        let _ = listed.insert(l.key())
+        if l.start() || is.contains(l.key()) { kept.push(l.whole.clone()) }
+    }
+    let over = [f.clone() for f in found if !listed.contains(keyed(rules[f.rule].name, f.file, f.name))]
+    (move over, written(move kept))
+}
+
+/// What is wrong with a list, held against the one it came from. A line `head` hasn't may stand only if its rule is new, or if it took the place
+/// of one that `head` has and this list no longer does.
+pub fn risen(today: str, head: str) -> Vec<str> {
+    let wrong: Vec<str> = []
+    let had = Set.new<str>()
+    let old = Set.new<str>()
+    let now = Set.new<str>()
+    let used = Set.new<str>()
+    for l in lines_of(today) { let _ = now.insert(l.key()) }
+    for l in lines_of(head) {
+        let _ = had.insert(l.key())
+        if l.start() {
+            let _ = old.insert(l.rule.clone())
+            if !now.contains(l.key()) { wrong.push("the list has lost how many offences ${l.rule} began with, ${l.name}") }
+        }
+    }
+    for l in lines_of(today) {
+        if had.contains(l.key()) || !old.contains(l.rule) { continue }
+        let was = "${l.rule}\t${l.from.replace(":", "\t")}"
+        if l.from.is_empty() || !had.contains(was) || now.contains(was) || !used.insert(was) { wrong.push("the list has an offence it hadn't: ${l.rule}, ${l.place()}. It only shrinks") }
+    }
+    wrong
+}
+
+/// The list with a new rule's offences on it.
+pub fn begin(found: [Finding], rules: [Rule], today: str, name: str) -> Result<str, str> {
+    let known = false
+    for r in rules { if r.name == name { known = true } }
+    if !known { return .Err("there is no rule `$name`") }
+    let lines: Vec<str> = []
+    for l in lines_of(today) {
+        if l.start() && l.rule == name { return .Err("$name has begun already. An offence that moved is told with --moved; a new one is mended") }
+        lines.push(l.whole.clone())
+    }
+    let n: u64 = 0
+    for f in found {
+        if rules[f.rule].name == name {
+            lines.push(keyed(name, f.file, f.name))
+            n += 1
+        }
+    }
+    lines.push(keyed(name, "began", "$n"))
+    .Ok(written(move lines))
+}
+
+/// The list with one line in another's place: the offence `old` is now `new`, each a `file:name`.
+pub fn moved(found: [Finding], rules: [Rule], today: str, head: str, name: str, old: str, new: str) -> Result<str, str> {
+    let there = false
+    for f in found {
+        if rules[f.rule].name != name { continue }
+        if "${f.file}:${f.name}" == old { return .Err("$old is still an offence, so nothing has moved") }
+        if "${f.file}:${f.name}" == new { there = true }
+    }
+    if !there { return .Err("$new isn't an offence against $name") }
+    let from = ""
+    let lines: Vec<str> = []
+    for l in lines_of(today) {
+        if l.rule == name && l.place() == new { return .Err("$new is on the list already") }
+        if l.rule == name && l.place() == old {
+            // moved twice since the list it came from: it's told from where that one has it
+            from = if l.from.is_empty() || head.contains("${l.key()}") { old.clone() } else { l.from.clone() }
+        } else {
+            lines.push(l.whole.clone())
+        }
+    }
+    if from.is_empty() { return .Err("$old isn't on the list for $name") }
+    lines.push("$name\t${new.replace(":", "\t")}\t$from")
+    .Ok(written(move lines))
+}
+
+/// "115 offences to go, 120 fewer than at the start (235): layer 63 of 68, colour 0 of 24, the compiler's now".
+pub fn tally(found: [Finding], rules: [Rule], today: str) -> str {
+    let each: Vec<str> = []
+    let start: u64 = 0
+    for l in lines_of(today) {
+        if !l.start() { continue }
+        let n: u64 = 0
+        let known = false
+        for r in rules { if r.name == l.rule { known = true } }
+        for f in found { if rules[f.rule].name == l.rule { n += 1 } }
+        start += std.num.parse_u64(l.name) ?? 0
+        if l.name != "0" { each.push("${l.rule} $n of ${l.name}${if known { "" } else { ", the compiler's now" }}") }
+    }
+    let n = found.len()
+    let way = if n > start { "${n - start} more" } else { "${start - n} fewer" }
+    "${offences(n)} to go, $way than at the start ($start)${if each.is_empty() { "" } else { ": " }}${std.text.join(each, ", ")}"
+}

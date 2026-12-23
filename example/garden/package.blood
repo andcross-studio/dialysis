@@ -1,0 +1,2 @@
+/// A small app to try the rules on: it prints which plants need water.
+Package { name: "garden", entry: "garden.host.main" }

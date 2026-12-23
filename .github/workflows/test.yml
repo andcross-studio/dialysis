@@ -1,0 +1,75 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mac: { type: boolean, description: "On a Mac too" }
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # a Mac only for a release, or when asked: GitHub often has none for hours
+        include: ${{ fromJSON((github.ref_type == 'tag' || inputs.mac) && '[{"os":"ubuntu-24.04","host":"linux-x86_64"},{"os":"macos-15","host":"macos-arm64"}]' || '[{"os":"ubuntu-24.04","host":"linux-x86_64"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          version=$(cat .blood-version)
+          base=https://github.com/anomalyco/blood/releases/download/v$version
+          archive=blood-$version-${{ matrix.host }}.tar.gz
+          mkdir -p "$RUNNER_TEMP/blood" && cd "$RUNNER_TEMP/blood"
+          curl -fsSLO "$base/$archive" && curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  $archive\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar xzf "$archive" && echo "$PWD" >> "$GITHUB_PATH"
+      - run: ./test.sh
+      - name: How long the rules take
+        run: |
+          uname -a; getconf _NPROCESSORS_ONLN
+          time ./garden-rules example/garden --today example/rules/today.tsv
+          time ./garden-rules example/garden --today example/rules/today.tsv
+      - name: What a broken rule prints
+        if: always()
+        run: cat build/test/broken || true
+
+  # For a release: a new project from nothing, by the README's own commands, and the garden judged by it.
+  newcomer:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          version=$(cat .blood-version)
+          base=https://github.com/anomalyco/blood/releases/download/v$version
+          archive=blood-$version-linux-x86_64.tar.gz
+          mkdir -p "$RUNNER_TEMP/blood" && cd "$RUNNER_TEMP/blood"
+          curl -fsSLO "$base/$archive" && curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  $archive\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar xzf "$archive" && echo "$PWD" >> "$GITHUB_PATH"
+      - name: Add it to a new project, by the README's words
+        env:
+          # only needed while the repository is private
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN" > "$RUNNER_TEMP/login"
+          git config --global credential.helper "!cat $RUNNER_TEMP/login; true"
+          echo "header = \"Authorization: Bearer $GH_TOKEN\"" > ~/.curlrc
+          sed -n '/^## Add it to your project/,/^```$/p' README.md | sed -n '/^```sh$/,/^```$/p' | grep -v '^```' > "$RUNNER_TEMP/steps.sh"
+          grep -q "dialysis@$GITHUB_REF_NAME " "$RUNNER_TEMP/steps.sh"
+          mkdir "$RUNNER_TEMP/new" && cp -r example/garden "$RUNNER_TEMP/new/app" && cd "$RUNNER_TEMP/new"
+          set -x
+          . "$RUNNER_TEMP/steps.sh"
+          blood build -o ../app-rules
+          cd ..
+          for rule in clock colour layer; do ./app-rules app --today rules/today.tsv --begin $rule; done
+          ./app-rules app --today rules/today.tsv
+          cat rules/today.tsv rules/package.blood

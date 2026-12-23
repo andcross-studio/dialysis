@@ -1,0 +1,120 @@
+namespace dialysis
+
+priv fn little() -> Code {
+    let c = Code.new()
+    c.add(Def { name: "app.Ink", file: "app/ink.blood", kind: "struct", source: "pub struct Ink { rgb: u32 }" })
+    c.add(Def { name: "app.red", file: "app/page.blood", kind: "fn", source: "pub fn red() -> app.Ink { app.Ink { rgb: 1 } }" })
+    c.add(Def { name: "app.same", file: "app/page.blood", kind: "fn", source: "/// Not Ink { rgb: 2 }.\npub fn same(i: Ink) -> Ink {\n    let s = \"Ink { $${f(\"}\")} \"\n    if i is Ink { rgb } { i } else { match i { Ink { rgb: 3 } => i } }\n}" })
+    c.add(Def { name: "app.draw_frame", file: "app/page.blood", kind: "fn", source: "pub fn draw_frame() { red() }" })
+    c.link("app.red", "app.Ink")
+    c.link("app.same", "app.Ink")
+    c.link("app.draw_frame", "app.red")
+    c.link("app.red", "std.sys.Fs")
+    c
+}
+
+priv fn Code.def(c: Code, name: str) -> Def {
+    let .Some(i) = c.at.lookup(name) else { return Def { name: "none", file: "", kind: "" } }
+    c.defs[i].clone()
+}
+
+test "making a value is told from naming its type, matching it and writing about it" {
+    let c = little()
+    assert c.makes(c.def("app.red"), "app.Ink") is .Some(_)
+    assert c.makes(c.def("app.same"), "app.Ink") is .None
+    assert c.makes(c.def("app.Ink"), "app.Ink") is .None
+}
+
+test "the chain that reaches a definition is told from its root" {
+    let c = little()
+    assert (c.reached(c.def("app.red"), ["*_frame"]) ?? "") == "app.draw_frame > app.red"
+    assert c.reached(c.def("app.same"), ["*_frame"]) is .None
+}
+
+test "names are known by the whole and by their beginning, and an unknown one is never a pass" {
+    let c = little()
+    assert (c.names(c.def("app.red"), ["std.sys.*"]) ?? "") == "names `std.sys.Fs`"
+    assert c.names(c.def("app.same"), ["std.sys.*", "std.sys.Fs"]) is .None
+    assert (c.names(c.def("app.same"), ["app.Gone"]) ?? "").starts_with("can't be judged")
+}
+
+test "a lower layer may not name a higher one, and every file has a layer" {
+    let c = little()
+    let layers = [Layer { name: "ink", holds: "app/ink", uses: "" }, Layer { name: "page", holds: "app/page", uses: "ink" }]
+    assert c.strays(c.def("app.red"), layers) is .None
+    let turned = [Layer { name: "ink", holds: "app/ink", uses: "page" }, Layer { name: "page", holds: "app/page", uses: "" }]
+    assert (c.strays(c.def("app.red"), turned) ?? "") == "is in page, and names `app.Ink` of ink"
+    assert c.strays(c.def("app.red"), [Layer { name: "ink", holds: "app/ink", uses: "" }]) is .Some(_)
+}
+
+priv fn never(c: Code, d: Def) -> Option<str> { if d.kind == "fn" { .Some("is a function") } else { .None } }
+
+priv fn never_rule() -> Rule { Rule { name: "none", find: never, why: "", fix: "", see: "", at: "", bad: "", good: "" } }
+
+const HEAD: str = "none\tapp/page.blood\tapp.gone\nnone\tapp/page.blood\tapp.red\nnone\tbegan\t2\nold\tbegan\t4\n"
+
+test "a listed offence may stand, a new one is told, and what has gone leaves the list" {
+    let rules = [never_rule()]
+    let found = judge(little(), rules, [])
+    assert found.len() == 3
+    let (over, kept) = ratchet(found, rules, HEAD)
+    assert over.len() == 2 && over[0].name == "app.same" && over[1].name == "app.draw_frame"
+    assert kept == "none\tapp/page.blood\tapp.red\nnone\tbegan\t2\nold\tbegan\t4\n"
+    assert tally([], rules, kept) == "0 offences to go, 6 fewer than at the start (6): none 0 of 2, old 0 of 4, the compiler's now"
+}
+
+test "a list may only shrink, but for one line in another's place" {
+    let rules = [never_rule()]
+    let found = judge(little(), rules, [])
+    assert risen(HEAD, HEAD).is_empty() && risen("none\tbegan\t2\nold\tbegan\t4\n", HEAD).is_empty()
+    // by hand: one added, one that says it moved while the old one stands, two from one, a start changed
+    assert risen("$HEAD${"none\tapp/page.blood\tapp.same\n"}", HEAD).len() == 1
+    assert risen("$HEAD${"none\tapp/page.blood\tapp.same\tapp/page.blood:app.gone\n"}", HEAD).len() == 1
+    let one = "none\tapp/page.blood\tapp.same\tapp/page.blood:app.gone\nnone\tapp/page.blood\tapp.red\nnone\tbegan\t2\nold\tbegan\t4\n"
+    assert risen(one, HEAD).is_empty()
+    assert risen("$one${"none\tapp/page.blood\tapp.draw_frame\tapp/page.blood:app.gone\n"}", HEAD).len() == 1
+    assert risen(HEAD.replace("began\t2", "began\t3"), HEAD).len() == 2
+    // told by the command, it is the same line; and nothing else can be
+    let to = moved(found, rules, HEAD, HEAD, "none", "app/page.blood:app.gone", "app/page.blood:app.same")
+    assert to is .Ok(text) && risen(text, HEAD).is_empty() && text.contains("app.same\tapp/page.blood:app.gone")
+    assert moved(found, rules, HEAD, HEAD, "none", "app/page.blood:app.red", "app/page.blood:app.same") is .Err(_)
+    assert moved(found, rules, HEAD, HEAD, "none", "app/page.blood:app.never", "app/page.blood:app.same") is .Err(_)
+    assert moved(found, rules, HEAD, HEAD, "none", "app/page.blood:app.gone", "app/page.blood:app.never") is .Err(_)
+}
+
+test "a rule begins once, and one that is new may bring its offences" {
+    let rules = [never_rule()]
+    let found = judge(little(), rules, [])
+    assert begin(found, rules, HEAD, "none") is .Err(_) && begin(found, rules, HEAD, "other") is .Err(_)
+    assert begin(found, rules, "old\tbegan\t4\n", "none") is .Ok(text) && text.contains("none\tbegan\t3") && risen(text, "old\tbegan\t4\n").is_empty()
+}
+
+test "an exception needs a reason and an offence" {
+    let rules = [never_rule()]
+    let found = judge(little(), rules, [])
+    let wrong = excuse(mut found, rules, [Except { rule: "none", who: "app.red", because: "it is ours" }, Except { rule: "none", who: "app.gone", because: " " }])
+    assert found.len() == 2 && wrong.len() == 2
+}
+
+priv fn growing(source: str) -> bool {
+    let c = Code.new()
+    c.add(Def { name: "app.Card", file: "app/card.blood", kind: "struct", source: "pub struct Card { keys: Vec<u32>, rows: Vec<Row>, stack: Stack, words: std.bytes.Bytes }" })
+    c.add(Def { name: "app.Card.new", file: "app/card.blood", kind: "fn", source: "pub fn Card.new() -> Card { Card { keys: [], rows: Vec.with_capacity<Row>(8), stack: Stack.new(), words: std.bytes.Bytes.new() } }" })
+    c.add(Def { name: "app.it", file: "app/card.blood", kind: "fn", source: source.clone() })
+    c.grows(c.def("app.it")) is .Some(_)
+}
+
+test "adding to a list is told only where no room was made for it" {
+    for bad in ["fn it() { let a = [] a.push(1) }", "fn it() { let a: Vec<u32> = [] a.push(1) }", "fn it() { let a = std.bytes.Bytes.new() a.push_str(s) }", "fn it(mut c: Card) { c.keys.push(1) }", "fn it(mut c: Card) { c.all[i].words.push_str(s) }"] { assert growing(bad) }
+    for good in ["fn it(mut c: Card) { c.rows.push(r) }", "fn it(mut c: Card) { c.stack.push(r) }", "fn it() { let a = Vec.with_capacity<u32>(4) a.push(1) }", "fn it(mut a: Vec<u32>) { a.push(1) }", "fn it() { let a = [] a.len() }"] { assert !growing(good) }
+}
+
+test "a file that isn't a list is known for one, so that it is never written over" {
+    assert is_list("") && is_list(HEAD)
+    assert !is_list("namespace app\npub fn red() -> u32 { 1 }\n") && !is_list("$HEAD${"a line of something else\n"}")
+}
+
+test "a word that isn't known, or lacks its own, is told" {
+    for bad in ["app --proof x", "app --prove", "app --today --json", "app --begin layer", "app --today l --moved a b"] { assert misused(bad.split(" ")) is .Some(_) }
+    for good in ["app", "app --json", "app --today l --head h --json", "app --today l --moved a b c"] { assert misused(good.split(" ")) is .None }
+}

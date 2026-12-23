@@ -1,0 +1,19 @@
+/// What the app shows. It is given the time, and never asks for it.
+namespace garden.page
+
+pub struct Plant { pub name: str, pub every: u64, pub watered: u64 }
+
+/// One line for each plant, on day `today`.
+pub fn list(plants: [Plant], today: u64) -> str {
+    let out = ""
+    for p in plants {
+        let dry = today >= p.watered + p.every
+        let ink = if dry { garden.theme.alarm() } else { garden.theme.calm() }
+        out.push(garden.theme.paint("${p.name}: ${if dry { "water me" } else { "fine" }}", ink))
+        out.push("\n")
+    }
+    out
+}
+
+/// Older than the rule about colours, so it is on the list in `rules/today.tsv`.
+pub fn title() -> str { garden.theme.paint("The garden", garden.theme.Ink { rgb: 0x1C4587 }) }

@@ -1,0 +1,14 @@
+/// The only part that touches the machine.
+namespace garden.host
+
+const DAY: i64 = 86400000000000
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let today = (std.sys.Clock.wall().ns / DAY).to_u64()
+    let plants = [
+        garden.page.Plant { name: "Fern", every: 3, watered: today - 4 }
+        garden.page.Plant { name: "Cactus", every: 30, watered: today - 4 }
+    ]
+    std.sys.Stdio.write_out(std.bytes.of_str("${garden.page.title()}
+${garden.page.list(plants, today)}"))?
+}

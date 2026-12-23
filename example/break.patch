@@ -1,0 +1,13 @@
+--- a/example/garden/page/page.blood
++++ b/example/garden/page/page.blood
+@@ -15,5 +15,10 @@
+     out
+ }
+ 
++/// Whether the plant needs water now.
++pub fn is_dry(p: Plant) -> bool needs { std.sys.Clock } {
++    std.sys.Clock.wall().ns / 86400000000000 >= (p.watered + p.every).to_i64()
++}
++
+ /// Older than the rule about colours, so it is on the list in `rules/today.tsv`.
+ pub fn title() -> str { garden.theme.paint("The garden", garden.theme.Ink { rgb: 0x1C4587 }) }

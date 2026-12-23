@@ -1,0 +1,115 @@
+/// Reads a workspace through `blood`'s own JSON: `check`, `map --sig`, `show` and `show --callers`. Anything missing or not understood fails:
+/// code that can't be read never passes.
+namespace dialysis
+
+/// Why the code couldn't be read, or, with `refused`, what the compiler said of it.
+pub struct Unread { pub why: str, pub refused: bool = false }
+
+const MOST: u64 = 268435456
+
+fn blood(dir: str, move args: Vec<str>) -> std.sys.BytesOutput needs { std.sys.Process } fails { Unread } {
+    let c = std.sys.command("blood")
+    c.args = move args
+    std.sys.in_dir(mut c, dir)
+    let out = std.sys.run_bytes(c, MOST) catch { std.sys.IoError { .. } => fail Unread { why: "`blood` can't be run: is it on the PATH?" } }
+    if out.truncated { fail Unread { why: "`blood ${c.args[0]}` printed more than can be held" } }
+    move out
+}
+
+fn text(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
+
+/// Every definition of the workspace at `dir`, its tests left out, and who names each. `outside` are the names from elsewhere that rules ask
+/// about: "std.sys.*" is every service and layer that begins so.
+pub fn read(dir: str, outside: [str]) -> Code needs { std.sys.Process, std.sys.Fs } fails { Unread } {
+    let checked = blood(dir, ["check"])?
+    if !(checked.status is .Code(0)) { fail Unread { why: "${text(checked.stdout)}${text(checked.stderr)}", refused: true } }
+    let c = Code.new()
+    let ask: Vec<str> = []
+    try {
+        let map = blood(dir, ["map", "--json", "--sig", "--all", "."])?
+        let top = std.json.Cursor.new(map.stdout)
+        if top.field("skipped")?.as_u64()? != 0 { fail Unread { why: "`blood map` skipped some definitions" } }
+        let sigs = top.field("sigs")?
+        while sigs.next_elem()? is .Some(s) {
+            let name = s.field("name")?.as_str()?
+            let file = s.field("file")?.as_str()?
+            let kind = s.field("kind")?.as_str()?
+            if file.starts_with("std/") {
+                for o in outside {
+                    let all = o.ends_with("*") && name.starts_with(o[0..o.len() - 1].clone()) && (kind == "service" || kind == "layer" || kind == "bundle")
+                    if o == name || all {
+                        ask.push(name.clone())
+                        c.known.insert(name.clone())
+                        break
+                    }
+                }
+            } else if kind != "test" && !file.ends_with("_tests.blood") {
+                c.add(Def { name: name.clone(), file, kind, sig: s.field("sig")?.as_str()? })
+                ask.push(move name)
+            }
+        }
+        for o in outside { if !o.ends_with("*") && !c.known.contains(o) { fail Unread { why: "the rules ask about `$o`, which Blood no longer has" } } }
+        if c.defs.len() < 2 { fail Unread { why: "there is no code here" } }
+        c.sources(dir)?
+        let args: Vec<str> = ["show", "--json", "--callers"]
+        for a in ask { args.push(a.clone()) }
+        let shown = blood(dir, move args)?
+        let items = std.json.Cursor.new(shown.stdout).field("items")?
+        let answered: u64 = 0
+        while items.next_elem()? is .Some(it) {
+            let used = it.field("target")?.as_str()?
+            let callers = it.field("callers")?
+            let n: u64 = 0
+            while callers.next_elem()? is .Some(u) {
+                n += 1
+                let user = u.field("name")?.as_str()?
+                if c.at.lookup(user) is .Some(i) {
+                    if c.defs[i].line == 0 { c.defs[i].line = u.field("line")?.as_u64()? }
+                    c.link(user, used)
+                }
+            }
+            if n != it.field("count")?.as_u64()? { fail Unread { why: "`blood show --callers` left out some of who names `$used`" } }
+            answered += 1
+        }
+        if answered != ask.len() { fail Unread { why: "`blood show --callers` answered for $answered names of ${ask.len()}" } }
+    } catch {
+        std.json.Bad { .. } => fail Unread { why: "`blood`'s JSON isn't as Dialysis knows it (see its README: what a release of Blood can break)" }
+        Unread { why, refused } => fail Unread { why, refused }
+    }
+    c.files(dir)?
+    move c
+}
+
+fn Code.sources(mut c: Code, dir: str) needs { std.sys.Process } fails { Unread, std.json.Bad } {
+    let args: Vec<str> = ["show", "--json"]
+    for d in c.defs { args.push(d.name.clone()) }
+    let shown = blood(dir, move args)?
+    let items = std.json.Cursor.new(shown.stdout).field("items")?
+    while items.next_elem()? is .Some(it) {
+        if c.at.lookup(it.field("name")?.as_str()?) is .Some(i) {
+            let source = it.field("text")?.as_str()?
+            c.learn(c.defs[i].kind.clone(), source)
+            c.defs[i].source = move source
+        }
+    }
+    for d in c.defs { if d.source.is_empty() { fail Unread { why: "`blood show` didn't show `${d.name}`" } } }
+}
+
+/// Each file the definitions are in, as a subject of its own.
+fn Code.files(mut c: Code, dir: str) needs { std.sys.Fs } fails { Unread } {
+    let seen: Set<str> = Set.new<str>()
+    for d in c.defs { let _ = seen.insert(d.file.clone()) }
+    for f in seen.items_view() {
+        let source = std.sys.Fs.read_text("$dir/$f") catch { _ => fail Unread { why: "`$f` can't be read" } }
+        // `blood` gives a line only to what names something: the rest are looked for by their text, after its `namespace a.b;`
+        for i in 0..c.defs.len() {
+            if c.defs[i].line > 0 || c.defs[i].file != f { continue }
+            let own = c.defs[i].source.find("\n") ?? 0
+            let at = source.find(c.defs[i].source[own..c.defs[i].source.len()].trim()) ?? 0
+            let line: u64 = 1
+            for k in 0..at { if source.byte(k) == '\n' { line += 1 } }
+            c.defs[i].line = line
+        }
+        c.add(Def { name: f.clone(), file: f.clone(), line: 1, kind: "file", source })
+    }
+}

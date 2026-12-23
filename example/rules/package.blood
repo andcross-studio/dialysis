@@ -1,0 +1,6 @@
+/// The garden's own rules.
+Package {
+    name: "rules"
+    entry: "rules.main"
+    deps: [Dep { name: "dialysis", source: .Path { path: "../.." }, caps: [.Fs, .Process, .Stdio] }]
+}
