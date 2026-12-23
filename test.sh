@@ -101,4 +101,60 @@ try unknown 2 ./garden-rules $g --proof x
 try lacking 2 ./garden-rules $g --prove
 kept "a word it doesn't know"
 
+# ---------- what could pass in silence. Each case has a new folder of its own
+
+fresh() { g=$work/$1; mkdir "$g"; cp -r $garden/package.blood $garden/theme $garden/page $garden/host "$g/"; cp "$list" "$work/$1.tsv"; }
+
+# a colour made where it's easy to miss, each in a definition of its own
+fresh hiding
+cat >$g/page/hidden.blood <<'END'
+namespace garden.page
+
+pub struct Card { pub ink: garden.theme.Ink = garden.theme.Ink { rgb: 1 } }
+pub const RED: garden.theme.Ink = garden.theme.Ink { rgb: 2 }
+pub fn in_a_string() -> str { "a ${garden.theme.paint("x", garden.theme.Ink { rgb: 3 })} b" }
+pub fn after_a_dollar() -> garden.theme.Ink {
+    let _ = "$${"
+    garden.theme.Ink { rgb: 4 }
+}
+pub fn unnamed() -> garden.theme.Ink { .{ rgb: 5 } }
+END
+try hidden 1 ./garden-rules $g --today $g.tsv
+for name in Card RED in_a_string after_a_dollar; do says hidden "\`garden.page.$name\` makes a \`garden.theme.Ink\`"; done
+says hidden "\`garden.page.unnamed\` may make a \`garden.theme.Ink\`"
+
+# a folder called std, which Blood takes for its own
+fresh own-std; mkdir $g/std
+printf 'namespace garden.own\npub fn sly() -> garden.theme.Ink { garden.theme.Ink { rgb: 1 } }\n' >$g/std/own.blood
+try std-folder 2 ./garden-rules $g --today $g.tsv
+says std-folder "is in a folder called \`std\`"
+
+# a file that isn't in the workspace is told of, as no rule sees it
+fresh with-other; mkdir $g/other
+printf 'Package { name: "other", src: "." }\n' >$g/other/package.blood
+printf 'namespace other\npub fn far() -> u32 { 1 }\n' >$g/other/far.blood
+try apart 0 ./garden-rules $g --today $g.tsv
+says apart "note: not judged, as Blood doesn't count this file in the workspace: other/far.blood"
+
+# rules that ask about what isn't there
+fresh asked; n=0
+for ask in 'c.names(d, ["std.perf.*"])' 'c.names(d, ["garden.gone"])' 'c.names(d, ["garden.gone.*"])' 'c.reached(d, ["*_gone"])'; do
+    n=$((n + 1)); ws=$work/ws$n; mkdir -p $ws/rules $ws/dialysis
+    cp code.blood read.blood rule.blood run.blood package.blood $ws/dialysis/
+    ASK=$ask awk '/^fn no_clock/ { print "fn no_clock(c: dialysis.Code, d: dialysis.Def) -> Option<str> { " ENVIRON["ASK"] " }"; next } { print }' example/rules/rules.blood >$ws/rules/rules.blood
+    printf 'Package { name: "rules", entry: "rules.main", deps: [Dep { name: "dialysis", caps: [.Fs, .Process, .Stdio] }] }\n' >$ws/rules/package.blood
+    echo 'Workspace { members: ["dialysis", "rules"] }' >$ws/workspace.blood
+    (cd $ws && blood build rules.main -o ../asking$n) >$work/asking-build 2>&1 || { failed=1; cat $work/asking-build; }
+    try gone-$n 2 $work/asking$n $g --today $g.tsv
+    says gone-$n "clock can't be judged: the rule asks"
+done
+
+# code that was fetched is not yours: it isn't judged, and a proof still finds it. Needs the network
+fresh fetching
+if (cd $g && blood pkg add csv) >$work/fetch 2>&1; then
+    try fetched 0 ./garden-rules $g --today $g.tsv
+    try fetched-prove 0 ./garden-rules $g --prove $work/fetched-proof
+elif [ -n "${CI:-}" ]; then failed=1; cat $work/fetch
+else echo "skipped: a fetched package, as Blood's csv couldn't be fetched"; fi
+
 [ $failed = 0 ] && echo "all is well" || exit 1

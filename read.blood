@@ -20,7 +20,12 @@ fn text(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
 
 /// Every definition of the workspace at `dir`, its tests left out, and who names each. `outside` are the names from elsewhere that rules ask
 /// about: "std.sys.*" is every service and layer that begins so.
-pub fn read(dir: str, outside: [str]) -> Code needs { std.sys.Process, std.sys.Fs } fails { Unread } {
+/// `unseen` is given the `.blood` files under `dir` that Blood told nothing of: no rule has judged them.
+pub fn read(dir: str, outside: [str], mut unseen: Vec<str>) -> Code needs { std.sys.Process, std.sys.Fs } fails { Unread } {
+    let files: Vec<str> = []
+    walk(dir, "", mut files) catch { std.sys.IoError { kind, path } => fail io(path, kind) }
+    // Blood gives the files of its own library as `std/..`, so ours there couldn't be told from them. Blood 0.0.20 refuses such a folder too
+    for f in files { if f.starts_with("std/") { fail Unread { why: "`$f` is in a folder called `std`, which is what Blood calls its own library. Give the folder another name" } } }
     let checked = blood(dir, ["check"])?
     if !(checked.status is .Code(0)) { fail Unread { why: "${text(checked.stdout)}${text(checked.stderr)}", refused: true } }
     let c = Code.new()
@@ -30,25 +35,39 @@ pub fn read(dir: str, outside: [str]) -> Code needs { std.sys.Process, std.sys.F
         let top = std.json.Cursor.new(map.stdout)
         if top.field("skipped")?.as_u64()? != 0 { fail Unread { why: "`blood map` skipped some definitions" } }
         let sigs = top.field("sigs")?
+        let seen = Set.new<str>()
+        let found = Set.new<str>()
         while sigs.next_elem()? is .Some(s) {
             let name = s.field("name")?.as_str()?
             let file = s.field("file")?.as_str()?
             let kind = s.field("kind")?.as_str()?
-            if file.starts_with("std/") {
+            let _ = seen.insert(file.clone())
+            // not ours: Blood's library, or a package that was fetched
+            if file.starts_with("std/") || file.starts_with(".blood/") {
+                let wide = kind == "service" || kind == "layer" || kind == "bundle" || !file.starts_with("std/") && kind != "impl" && kind != "test"
+                let asked = false
                 for o in outside {
-                    let all = o.ends_with("*") && name.starts_with(o[0..o.len() - 1].clone()) && (kind == "service" || kind == "layer" || kind == "bundle")
-                    if o == name || all {
-                        ask.push(name.clone())
-                        c.known.insert(name.clone())
-                        break
+                    if o == name || wide && o.ends_with("*") && name.starts_with(o[0..o.len() - 1].clone()) {
+                        let _ = found.insert(o.clone())
+                        asked = true
                     }
+                }
+                if asked {
+                    c.known.insert(name.clone())
+                    ask.push(move name)
                 }
             } else if kind != "test" && !file.ends_with("_tests.blood") {
                 c.add(Def { name: name.clone(), file, kind, sig: s.field("sig")?.as_str()? })
                 ask.push(move name)
             }
         }
-        for o in outside { if !o.ends_with("*") && !c.known.contains(o) { fail Unread { why: "the rules ask about `$o`, which Blood no longer has" } } }
+        for o in outside {
+            if !found.contains(o) && !c.known.contains(o) {
+                fail Unread { why: if o.ends_with("*") { "the rules ask about `$o`, and Blood has no service or layer that begins so. Name a function or a type whole" } else { "the rules ask about `$o`, which Blood no longer has" } }
+            }
+            c.known.insert(o.clone())
+        }
+        for f in files { if !seen.contains(f) && !f.ends_with("_tests.blood") && !f.ends_with("package.blood") && !f.ends_with("workspace.blood") && f.ends_with(".blood") { unseen.push(f.clone()) } }
         if c.defs.len() < 2 { fail Unread { why: "there is no code here" } }
         c.sources(dir)?
         let args: Vec<str> = ["show", "--json", "--callers"]

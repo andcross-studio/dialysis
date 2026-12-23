@@ -28,8 +28,8 @@ dialysis.Rule {
 }
 ```
 
-> **This is early, and so is Blood**, which is before its 1.0 and changes without warning. Dialysis reads the compiler's JSON, so a new Blood can break it; when that happens it stops with an error and never passes your
-> code by mistake. It is written for Blood 0.0.20.
+> **This is early, and so is Blood**, which is before its 1.0 and changes without warning. Dialysis reads the compiler's JSON, so a new Blood can break it. It is written for Blood 0.0.20, and to stop with an error
+> when it can't read your code, but it can miss things: [what it doesn't do yet](#what-it-doesnt-do-yet) lists those we know.
 
 ## Try it
 
@@ -54,8 +54,8 @@ Your rules are a small program of their own, beside your code:
 
 ```sh
 blood new rules && cd rules
-blood pkg add github:andcross-studio/dialysis@v0.1.0 --caps Fs,Process,Stdio
-curl -fsSL https://raw.githubusercontent.com/andcross-studio/dialysis/v0.1.0/example/rules/rules.blood > main.blood
+blood pkg add github:andcross-studio/dialysis@v0.1.1 --caps Fs,Process,Stdio
+curl -fsSL https://raw.githubusercontent.com/andcross-studio/dialysis/v0.1.1/example/rules/rules.blood > main.blood
 ```
 
 Now change `main.blood`: put your own places and names where the garden's are. Then `blood build -o ../app-rules`, and `../app-rules DIR` judges the workspace in that folder. Dialysis reads your files, runs `blood` and
@@ -71,16 +71,18 @@ Each answers with what is wrong, or `.None`:
 |---|---|
 | `c.names(d, names)` | this may only be named here. `"std.sys.*"` is all that begins so |
 | `c.makes(d, "app.Ink")` | this may only be made here: a struct written out, whole or with `..old` |
-| `c.reached(d, ["*_frame"])` | this may not reach that: the chain of calls from the root to `d` |
+| `c.reached(d, ["*_frame"])` | this may not reach that: the chain from the root to `d`, by who names whom |
 | `c.grows(d)` | it adds to a list that no room was made for |
 | `c.strays(d, layers)` | this layer may not use that one |
 | `c.says(d, words)` | none of its own identifiers has this word in it |
 
 A rule is an ordinary function, so it can also look at `d.kind`, `d.sig`, `d.source` and `d.uses` for itself.
 
-- **`home`** is where the thing is allowed.
+- **`home`** is where the thing is allowed. A place counts at any depth, and by how it begins: `host/` is also `page/host/`, and `app/kit` is also `app/kitchen.blood`.
 - **`bad` and `good`** are the rule's tests. `--prove` puts them into a copy of your own code: the first must be caught by this rule, and the second must pass them all.
-- **Names from outside your code**, such as `std.sys.*`, go in the project's `outside`. A rule that asks about a name that no longer exists fails, instead of quietly finding nothing.
+- **Names from outside your code** go in the project's `outside`: Blood's own library, and any package you fetched. A star there, as in `std.sys.*`, takes in only the services and layers of Blood's library, so
+  name its functions and types whole: `std.perf.now_ns`.
+- **When `names`, `makes` or `reached` is asked about something that isn't there,** and the rule hands on that answer, the run ends with status 2 instead of quietly finding nothing.
 - **`Refusal`** puts your words beneath one of the compiler's own errors.
 
 ## Old code
@@ -112,19 +114,27 @@ A line that wasn't there is refused, unless its rule is new or `--moved` put it 
 **It never writes to the code it judges.** (Blood itself keeps its cache there, in `.blood`.) It writes in two places only:
 
 - **The list you name with `--today`,** which it shortens, and changes for `--begin` and `--moved`. A file that isn't a list of offences is refused and left as it is.
-- **The folder you name with `--prove`,** whose `.blood` files it deletes and writes as it likes. So it takes only a folder that is new, empty or made by it before, and never one that is, holds or lies inside your code.
+- **The folder you name with `--prove`,** whose `.blood` files and `package.lock` it deletes and writes as it likes. So it takes only a folder that is new, empty or made by it before, and never one that is, holds or lies inside your code.
 
 `./test.sh` tries each of those with files that must survive.
 
 ## What it doesn't do yet
 
 - **It doesn't point at the expression**, only at the definition it's in.
-- **It can't see a call through a function pointer or a closure**, only who names it.
-- **It leaves tests out:** no rule judges them.
-- **`makes`, `grows` and `says` read words**, of the source without its comments and strings. `grows` goes by a field's name, so two fields of one name are taken together.
+- **It sees who names a thing, not what runs.** A call through a function pointer or a closure isn't followed, and `reached` can show a chain that never runs. `names` looks at one definition: if a helper of yours reads
+  the clock where that's allowed, whoever calls the helper passes.
+- **`makes` finds a value written out,** never a field that is changed (`ink.rgb = 1`) or an enum's case. Where the code says only `.{ .. }` or `Self { .. }`, it says that it *may* make one, and it can miss one whose type
+  the definition never names.
+- **`grows` goes by a field's name,** so two fields of one name are taken together, and it can't see a list grown through a helper.
+- **`says` finds parts of words:** "plant" is in "transplant".
+- **It leaves tests out**, and every file that ends in `_tests.blood`. It doesn't judge packages you fetched.
+- **A `.blood` file that Blood doesn't count in the workspace isn't judged.** Dialysis names such files at the end of a run (`unjudged` with `--json`), and the status stays 0.
+- **With `--json`, an error is still plain text.**
+- **The line it gives can be wrong** when the same text stands twice in a file.
+- **The part that reads Blood's JSON, and the command itself, have no unit tests.** `./test.sh` tries them from the outside, on small made-up code.
 - **It isn't in `blood lint`** or in your editor. It is a program you run, and it checks the whole workspace each time.
 - **We've used it on one app so far.** Its tests pass on Linux (x86-64) and macOS (Apple silicon). It hasn't been tried on Windows.
-- **It isn't instant.** The garden, three small files, takes 1.4 to 1.8 seconds on GitHub's two-core Linux machine and 2.1 to 2.9 on its Mac; every run of this repository's tests prints that again. We have no figure for a large
+- **It isn't instant.** The garden, three small files, takes 1.4 to 1.8 seconds on GitHub's Linux machines and 2.1 to 2.9 on its Mac; every run of this repository's tests prints that again. We have no figure for a large
   project yet.
 
 It is a stopgap: when Blood takes a project's own rules, use those. What we would ask of Blood for that is a package of rules given what its own lint rules are given, `blood show --callees --json` with the site and
@@ -142,8 +152,8 @@ offences that can shrink. As far as we know, this is the first for Blood. What w
 
 ## How it works
 
-It runs `blood check`, then reads `blood map`, `blood show` and `blood show --callers` as JSON: every definition, its source, and who names it, all resolved by the compiler, so another spelling hides nothing. Code
-that doesn't check, JSON of another shape or a count that doesn't add up ends with status 2. The reading is all in `read.blood`, which is the one file to mend when Blood's JSON changes.
+It runs `blood check`, then reads `blood map`, `blood show` and `blood show --callers` as JSON: every definition, its source, and who names it, all resolved by the compiler, so `names`, `strays` and `reached` don't
+depend on how a name is spelled. `makes`, `grows` and `says` also read the source's words. Code that doesn't check, JSON of another shape or a count that doesn't add up ends with status 2. The reading is all in `read.blood`, which is the one file to mend when Blood's JSON changes.
 
 ## Licence
 

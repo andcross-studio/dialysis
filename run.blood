@@ -25,10 +25,15 @@ fn explain(p: Project, why: str) needs { std.sys.Stdio } {
     for r in p.refusals { if why.contains(r.code) && why.contains(r.about) { words(r.why, r.fix, r.see) } }
 }
 
-fn show(found: [Finding], rules: [Rule], json: bool) needs { std.sys.Stdio } {
+/// A rule that asked about what can't be found has judged nothing, whatever else it says.
+fn sure(found: [Finding], rules: [Rule]) fails { Unread } {
+    for f in found { if f.what.starts_with(UNSURE) { fail Unread { why: "${rules[f.rule].name} ${f.what}" } } }
+}
+
+fn show(found: [Finding], rules: [Rule], json: bool, unseen: [str]) needs { std.sys.Stdio } {
     if json {
         let all = [Told { rule: rules[f.rule].name.clone(), name: f.name.clone(), file: f.file.clone(), line: f.line, message: f.what.clone(), why: rules[f.rule].why.clone(), fix: rules[f.rule].fix.clone(), see: rules[f.rule].see.clone() } for f in found]
-        say(std.json.encode(Report { count: all.len(), findings: move all }))
+        say(std.json.encode(Report { count: all.len(), findings: move all, unjudged: unseen.to_vec() }))
         return
     }
     for i in 0..rules.len() {
@@ -46,7 +51,7 @@ fn show(found: [Finding], rules: [Rule], json: bool) needs { std.sys.Stdio } {
 struct Told { rule: str, name: str, file: str, line: u64, message: str, why: str, fix: str, see: str }
 
 @derive(std.Json)
-struct Report { count: u64, findings: Vec<Told> }
+struct Report { count: u64, findings: Vec<Told>, unjudged: Vec<str> }
 
 fn after(args: [str], flag: str) -> str {
     for i in 0..args.len() { if args[i] == flag && i + 1 < args.len() { return args[i + 1].clone() } }
@@ -113,8 +118,10 @@ pub fn run(p: Project, args: [str]) -> u8 needs { std.sys.Process, std.sys.Fs, s
     try {
         let scratch = after(args, "--prove")
         if !scratch.is_empty() { return prove(p, args[0], scratch)? }
-        let c = read(args[0], p.outside)?
+        let unseen: Vec<str> = []
+        let c = read(args[0], p.outside, mut unseen)?
         let found = judge(c, p.rules, p.skip)
+        sure(found, p.rules)?
         let wrong = excuse(mut found, p.rules, p.excepts)
         let place = after(args, "--owe")
         if !place.is_empty() { return owe(c, p, found, place) }
@@ -140,7 +147,11 @@ pub fn run(p: Project, args: [str]) -> u8 needs { std.sys.Process, std.sys.Fs, s
         }
         if !file.is_empty() && has(args, "--head") { for w in risen(today, head) { wrong.push(w.clone()) } }
         let (over, kept) = ratchet(found, p.rules, today)
-        show(over, p.rules, has(args, "--json"))
+        show(over, p.rules, has(args, "--json"), unseen)
+        if unseen.len() > 0 && !has(args, "--json") {
+            let some = [unseen[i].clone() for i in 0..if unseen.len() < 5 { unseen.len() } else { 5 }]
+            say("note: not judged, as Blood doesn't count ${if unseen.len() == 1 { "this file" } else { "these ${unseen.len()} files" }} in the workspace: ${std.text.join(some, ", ")}${if unseen.len() > 5 { " .." } else { "" }}")
+        }
         if over.len() > 0 && !has(args, "--json") { say("An old offence that only moved, or has a new name, is told with --moved RULE OLD_FILE:NAME NEW_FILE:NAME") }
         for w in wrong { say("warning: $w") }
         let total = tally(found, p.rules, today)
@@ -169,7 +180,7 @@ fn owe(c: Code, p: Project, found: [Finding], place: str) -> u8 needs { std.sys.
         return 2
     }
     let its = [f.clone() for f in found if at_place(f.file, place)]
-    show(its, p.rules, false)
+    show(its, p.rules, false, [])
     say("$place owes ${its.len()} of the ${offences(found.len())} to go")
     0
 }
@@ -222,11 +233,13 @@ fn claim(dir: str, to: str) needs { std.sys.Fs } fails { Unread } {
     save("$to/$MARK", "Dialysis made this folder to try its rules in. It deletes and writes here as it likes.\n")?
 }
 
-/// Every `.blood` file under `at` in `dir`, by its path from there. Folders that begin with a dot are Blood's own and git's.
+/// Every `.blood` file and every lock under `at` in `dir`, by its path from there. Folders that begin with a dot are Blood's own and git's.
 fn walk(dir: str, at: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for e in std.sys.Fs.list("$dir/$at")? {
+    let all = std.sys.Fs.list("$dir/$at")?
+    for e in all { if e.name == MARK && !at.is_empty() { return } }
+    for e in all {
         if e.name.starts_with(".") { continue }
-        if e.kind == .Dir { walk(dir, "$at${e.name}/", mut out)? } else if e.name.ends_with(".blood") { out.push("$at${e.name}") }
+        if e.kind == .Dir { walk(dir, "$at${e.name}/", mut out)? } else if e.name.ends_with(".blood") || e.name == "package.lock" { out.push("$at${e.name}") }
     }
 }
 
@@ -274,8 +287,9 @@ fn proved(p: Project, dir: str, to: str) -> u8 needs { std.sys.Process, std.sys.
     }
     mirror(files, to)?
     let failed: u64 = 0
-    let c = read(to, p.outside)?
+    let c = read(to, p.outside, mut names)?
     let found = judge(c, p.rules, p.skip)
+    sure(found, p.rules)?
     for i in 0..p.rules.len() {
         let r = p.rules[i]
         let caught = false

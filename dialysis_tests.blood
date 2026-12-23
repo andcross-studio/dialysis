@@ -10,6 +10,7 @@ priv fn little() -> Code {
     c.link("app.same", "app.Ink")
     c.link("app.draw_frame", "app.red")
     c.link("app.red", "std.sys.Fs")
+    c.known.insert("std.sys.*")
     c
 }
 
@@ -117,4 +118,35 @@ test "a file that isn't a list is known for one, so that it is never written ove
 test "a word that isn't known, or lacks its own, is told" {
     for bad in ["app --proof x", "app --prove", "app --today --json", "app --begin layer", "app --today l --moved a b"] { assert misused(bad.split(" ")) is .Some(_) }
     for good in ["app", "app --json", "app --today l --head h --json", "app --today l --moved a b c"] { assert misused(good.split(" ")) is .None }
+}
+
+test "a pattern that nothing begins with, and a root that isn't there, are never a pass" {
+    let c = little()
+    let d = c.def("app.same")
+    assert c.names(d, ["app.*"]) is .Some(_) && c.names(c.def("app.Ink"), ["app.*"]) is .None
+    for gone in ["std.perf.*", "ap.*", "std.sys.Gone"] { assert (c.names(d, [gone.clone()]) ?? "").starts_with(UNSURE) }
+    for gone in ["app.gone", "*_touch"] { assert (c.reached(d, [gone.clone()]) ?? "").starts_with(UNSURE) }
+}
+
+priv fn making(source: str) -> str {
+    let c = Code.new()
+    c.add(Def { name: "app.Ink", file: "app/ink.blood", kind: "struct", source: "pub struct Ink { rgb: u32 }" })
+    c.add(Def { name: "app.it", file: "app/it.blood", kind: "fn", source: source.clone() })
+    c.link("app.it", "app.Ink")
+    c.makes(c.def("app.it"), "app.Ink") ?? ""
+}
+
+test "a value is found wherever it's written" {
+    for all in ["fn it() -> str { \"a $${paint(Ink { rgb: 1 })} b\" }", "fn it() -> str { \"\"\"\n  a $${ \"$${Ink { rgb: 1 }}\" }\n  \"\"\" }", "fn it() { say(\"$$$${\") Ink { rgb: 1 } }", "fn it() { say(r\"\\\") Ink { rgb: 1 } }", "fn it() { say(r#\"a \" b\"#) Ink { rgb: 1 } }", "fn it() { say(b\"$${\") Ink { rgb: 1 } }", "fn it() { app.Ink<u8> { rgb: 1 } }", "fn it() { let r = 1 let a = Ink { rgb: r } }"] {
+        assert making(all) == "makes a `app.Ink`"
+    }
+    for some in ["fn it() -> Ink { .{ rgb: 1 } }", "impl New for Ink { fn it() -> Self { Self { rgb: 1 } } }"] { assert making(some).starts_with("may make a `app.Ink`") }
+    for none in ["impl New for Ink { fn it() -> Self { ink() } }", "fn it(i: Ink) -> u32 { if i is .{ rgb } { rgb } else { 0 } }", "fn it() -> str { \"Ink { rgb: 1 }\" }", "fn it() -> str { r\"$${Ink { rgb: 1 }}\" }", "fn it() -> Ink { r#ink }"] { assert making(none) == "" }
+}
+
+test "a word is found in a name and in a string's code, and nowhere else" {
+    let c = little()
+    let d = Def { name: "app.it", file: "app/it.blood", kind: "fn", source: "/// a plant\nfn it() { say(\"plant $${PlantCard} plant\") }" }
+    assert (c.says(d, ["plant"]) ?? "") == "says `PlantCard`"
+    assert c.says(Def { name: "app.it", file: "app/it.blood", kind: "fn", source: "/// a plant\nfn it() { say(\"plant $$$${plant}\") }" }, ["plant"]) is .None
 }

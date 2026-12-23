@@ -2,8 +2,8 @@
 
 **Dialysis** is given to the public domain under [CC0 1.0](LICENSE). Use it for anything; you need not ask or name us.
 
-**Taken from others: nothing.** No file here holds code from Blood or from any other project. A rule here has the shape of one of Blood's own lint rules
-(something to look at in, what is wrong with it out), and that is all.
+**Taken from others: nothing.** Its author wrote every file here, with no lines copied from Blood or any other project. Two things follow Blood's own linter on purpose: a rule has the shape of one of its rules (something to look at in,
+what is wrong with it out), and findings are printed the way `blood lint` prints its own.
 
 **A program you build with Blood** holds parts of Blood's standard library, which is under the MIT licence. If you hand such a program on, keep this notice with it:
 
