@@ -3,7 +3,7 @@
 Architecture rules for [Blood](https://blood-lang.org), written in Blood. You write down where things belong; when someone breaks it, they're told why it matters, what to write instead, and where that is
 done well.
 
-![Dialysis: architecture rules for Blood, written in Blood. A broken rule prints why it matters, what to write instead, and where it's done well.](art/dialysis.png)
+![Dialysis: architecture rules for the Blood programming language. A page asked the clock what day it is, and Dialysis answers with why that's wrong, how to fix it, and where it's done well.](art/dialysis.png)
 
 ```
 $ ./garden-rules example/garden --today example/rules/today.tsv
@@ -136,7 +136,7 @@ A line that wasn't there is refused, unless its rule is new or `--moved` put it 
 - **The part that reads Blood's JSON, and the command itself, have no unit tests.** `./test.sh` tries them from the outside, on small made-up code.
 - **It isn't in `blood lint`** or in your editor. It is a program you run, and it checks the whole workspace each time.
 - **We've used it on one app so far.** Its tests pass on Linux (x86-64) and macOS (Apple silicon). It hasn't been tried on Windows.
-- **It isn't instant.** The garden, three small files, takes 1.4 to 1.8 seconds on GitHub's Linux machines and 2.1 to 2.9 on its Mac; every run of this repository's tests prints that again. We have no figure for a large
+- **It isn't instant.** The garden, three small files, takes 1.4 to 1.8 seconds on GitHub's Linux machines and 2.1 to 3 on its Macs; every run of this repository's tests prints that again. We have no figure for a large
   project yet.
 
 It is a stopgap: when Blood takes a project's own rules, use those. What we would ask of Blood for that is a package of rules given what its own lint rules are given, `blood show --callees --json` with the site and

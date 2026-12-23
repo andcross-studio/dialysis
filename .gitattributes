@@ -1,0 +1,2 @@
+# GitHub does not know Blood, so its language bar would name only the scripts. This leaves them out of it.
+*.sh linguist-detectable=false
