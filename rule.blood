@@ -21,6 +21,45 @@ pub struct Rule {
 /// A refusal of the compiler's own that needs our words: shown beneath any that has `code` and `about` in it. `bad` must be refused so.
 pub struct Refusal { pub code: str, pub about: str, pub why: str, pub fix: str, pub see: str, pub at: str, pub bad: str }
 
+/// A place that rules name before there is any code in it, and what it waits for.
+pub struct Yet { pub place: str, pub until: str }
+
+/// A place that rules leave alone, and whose it is: "the home of clock", "skipped".
+pub struct Spared { pub place: str, pub whose: str }
+
+/// What is known of the places a project names. `nowhere`: rules look there, and there is no code, so they'd pass without having judged. `waiting`: said to
+/// have none yet. `idle`: left alone, with nothing there to leave: the rules judge more for it and not less, so it's only told. `wrong`: what is wrong with `yet`.
+pub struct Empties { pub nowhere: Vec<str> = [], pub waiting: Vec<str> = [], pub idle: Vec<str> = [], pub wrong: Vec<str> = [] }
+
+pub fn empties(c: Code, places: [str], spared: [Spared], yet: [Yet]) -> Empties {
+    let e = Empties {}
+    let seen = Set.new<str>()
+    for p in places { if !p.is_empty() && seen.insert(p.clone()) && !e.known(c, p, yet) { e.nowhere.push(p.clone()) } }
+    for s in spared {
+        if s.place.is_empty() { continue }
+        // the first time a place is met says all that `yet` has to say of it
+        let first = seen.insert(s.place.clone())
+        let told = !first && yet.find_index({ y => y.place == s.place }) is .Some(_) || e.nowhere.contains(s.place)
+        if !told && !(if first { e.known(c, s.place, yet) } else { holds_any(c, s.place) }) { e.idle.push("`${s.place}`, ${s.whose}") }
+    }
+    for y in yet { if !seen.contains(y.place) { e.wrong.push("no rule names `${y.place}`: take it out of what has no code yet") } }
+    e
+}
+
+/// Whether there is code at `p`, or it's said that there is none yet.
+fn Empties.known(mut e: Empties, c: Code, p: str, yet: [Yet]) -> bool {
+    let there = holds_any(c, p)
+    let .Some(i) = yet.find_index({ y => y.place == p }) else { return there }
+    if there { e.wrong.push("there is code at `$p` now: take it out of what has none yet") } else { e.waiting.push("$p (until ${yet[i].until})") }
+    if !there && yet[i].until.trim().is_empty() { e.wrong.push("`$p` is said to have no code yet, and not what it waits for") }
+    true
+}
+
+fn holds_any(c: Code, place: str) -> bool {
+    for d in c.defs { if is_in(d.file, [place.clone()]) { return true } }
+    false
+}
+
 /// A definition that may break a rule, and why.
 pub struct Except { pub rule: str, pub who: str, pub because: str }
 

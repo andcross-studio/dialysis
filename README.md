@@ -56,8 +56,8 @@ Your rules are a small program of their own, beside your code:
 
 ```sh
 blood new rules && cd rules
-blood pkg add github:andcross-studio/dialysis@v0.1.1 --caps Fs,Process,Stdio
-curl -fsSL https://raw.githubusercontent.com/andcross-studio/dialysis/v0.1.1/example/rules/rules.blood > main.blood
+blood pkg add github:andcross-studio/dialysis@v0.2.0 --caps Fs,Process,Stdio
+curl -fsSL https://raw.githubusercontent.com/andcross-studio/dialysis/v0.2.0/example/rules/rules.blood > main.blood
 ```
 
 Now change `main.blood`: put your own places and names where the garden's are. Then `blood build -o ../app-rules`, and `../app-rules DIR` judges the workspace in that folder. Dialysis reads your files, runs `blood` and
@@ -73,18 +73,20 @@ Each answers with what is wrong, or `.None`:
 |---|---|
 | `c.names(d, names)` | this may only be named here. `"std.sys.*"` is all that begins so |
 | `c.makes(d, "app.Ink")` | this may only be made here: a struct written out, whole or with `..old` |
-| `c.reached(d, ["*_frame"])` | this may not reach that: the chain from the root to `d`, by who names whom |
+| `c.reached(d, ["*_frame"])` | this may not reach that: the chain from the root to `d`, by who names whom. It goes through a type only from code that may make one |
 | `c.grows(d)` | it adds to a list that no room was made for |
 | `c.strays(d, layers)` | this layer may not use that one |
 | `c.says(d, words)` | none of its own identifiers has this word in it |
 
-A rule is an ordinary function, so it can also look at `d.kind`, `d.sig`, `d.source` and `d.uses` for itself.
+A rule is an ordinary function, so it can also look at `d.kind`, `d.sig`, `d.source` and `d.uses` for itself, ask `c.file(name)` where a definition is, or read the strings in it with `dialysis.quoted(d.source)`.
 
 - **`home`** is where the thing is allowed. A place counts at any depth, and by how it begins: `host/` is also `page/host/`, and `app/kit` is also `app/kitchen.blood`.
 - **`bad` and `good`** are the rule's tests. `--prove` puts them into a copy of your own code: the first must be caught by this rule, and the second must pass them all.
 - **Names from outside your code** go in the project's `outside`: Blood's own library, and any package you fetched. A star there, as in `std.sys.*`, takes in only the services and layers of Blood's library, so
   name its functions and types whole: `std.perf.now_ns`.
 - **When `names`, `makes` or `reached` is asked about something that isn't there,** and the rule hands on that answer, the run ends with status 2 instead of quietly finding nothing.
+- **Say where your rules look,** in the project's `places` (`places_of(LAYERS)` gives the layers'). If a place has no code in it, because it moved or was misspelt, the run ends with status 2, as the rules would find nothing there and seem to
+  pass. For code that is still to come, say so in `yet`, with what it waits for. A `home` or a `skip` with nothing in it is only noted.
 - **`Refusal`** puts your words beneath one of the compiler's own errors.
 
 ## Old code
@@ -132,6 +134,7 @@ A line that wasn't there is refused, unless its rule is new or `--moved` put it 
 - **It leaves tests out**, and every file that ends in `_tests.blood`. It doesn't judge packages you fetched.
 - **A `.blood` file that Blood doesn't count in the workspace isn't judged.** Dialysis names such files at the end of a run (`unjudged` with `--json`), and the status stays 0.
 - **With `--json`, an error is still plain text.**
+- **It checks only the places you list.** It can't see where a rule's own function looks, layers included, unless they are in `places`.
 - **The line it gives can be wrong** when the same text stands twice in a file.
 - **The part that reads Blood's JSON, and the command itself, have no unit tests.** `./test.sh` tries them from the outside, on small made-up code.
 - **It isn't in `blood lint`** or in your editor. It is a program you run, and it checks the whole workspace each time.

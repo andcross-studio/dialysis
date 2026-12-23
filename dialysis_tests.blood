@@ -48,6 +48,49 @@ test "a lower layer may not name a higher one, and every file has a layer" {
     assert c.strays(c.def("app.red"), [Layer { name: "ink", holds: "app/ink", uses: "" }]) is .Some(_)
 }
 
+test "what is in quotes is told from comments, letters, escapes and what is put into it" {
+    let q = quoted("a(\"one\") // \"two\"\nb('\"', \"three $${f(\"four}\")} $$name\\n\", r\"six\")")
+    assert std.text.join(q, "|") == "one|four}|three  |six"
+    assert quoted("\"\" \"$$n\" \"$${n}\"").is_empty() && quoted("\"$${n}s\"")[0] == "s"
+}
+
+test "a chain goes through a type only from one that may make it" {
+    for (body, runs) in [("mut p: Page) { p.turn() }", false), (") { let p = Page {} }", true), (") { let p: Page = .{ n: 1 } }", true), ("p: Page) { if p is Page { n } { } }", false)] {
+        let c = little()
+        c.add(Def { name: "app.Room.new", file: "app/page.blood", kind: "fn", source: "pub fn Room.new() -> Room { Room { list: [] } }" })
+        c.add(Def { name: "app.Page", file: "app/page.blood", kind: "struct", source: "pub struct Page { n: u32 = 0, room: Room = Room.new() }" })
+        c.add(Def { name: "app.open_frame", file: "app/page.blood", kind: "fn", source: "pub fn open_frame($body" })
+        c.link("app.Page", "app.Room.new")
+        c.link("app.open_frame", "app.Page")
+        assert (c.reached(c.def("app.Room.new"), ["*_frame"]) ?? "") == if runs { "app.open_frame > app.Page > app.Room.new" } else { "" }
+    }
+}
+
+test "a place where rules look and there is no code stops them, unless it is said to have none yet and why" {
+    let c = little()
+    let e = empties(c, ["app/ink.", "app/", "lib/", "", "lib/"], [], [])
+    assert e.nowhere.len() == 1 && e.nowhere[0] == "lib/" && e.waiting.is_empty() && e.wrong.is_empty()
+    let said = empties(c, ["app/", "lib/"], [], [Yet { place: "lib/", until: "the library is here" }])
+    assert said.nowhere.is_empty() && said.wrong.is_empty() && said.waiting.len() == 1 && said.waiting[0] == "lib/ (until the library is here)"
+    // code is there after all, no rule names it, or nobody says what it waits for
+    assert empties(c, ["app/", "lib/"], [], [Yet { place: "app/", until: "x" }, Yet { place: "old/", until: "x" }, Yet { place: "lib/", until: " " }]).wrong.len() == 3
+    assert places_of([Layer { name: "a", holds: "app/ink. app/page.", uses: "" }]).len() == 2
+}
+
+test "a home or a skip with nothing in it is told of and stops nobody" {
+    let c = little()
+    // a folder of tests has no definition here, so this is what a skip on one looks like
+    let e = empties(c, [], [Spared { place: "app/", whose: "the home of a" }, Spared { place: "host/", whose: "the home of b" }, Spared { place: "app/trials/", whose: "skipped" }], [])
+    assert e.nowhere.is_empty() && e.wrong.is_empty() && std.text.join(e.idle, "|") == "`host/`, the home of b|`app/trials/`, skipped"
+    // said to be still to come, by two rules: once, and not as a note too
+    let two = [Spared { place: "host/", whose: "the home of a" }, Spared { place: "host/", whose: "the home of b" }]
+    let soon = empties(c, [], two, [Yet { place: "host/", until: "there is a host" }])
+    assert soon.idle.is_empty() && soon.wrong.is_empty() && soon.waiting.len() == 1
+    // who lists it among the places as well has it stop the run
+    let strict = empties(c, ["host/"], two, [])
+    assert strict.nowhere.len() == 1 && strict.idle.is_empty()
+}
+
 priv fn never(c: Code, d: Def) -> Option<str> { if d.kind == "fn" { .Some("is a function") } else { .None } }
 
 priv fn never_rule() -> Rule { Rule { name: "none", find: never, why: "", fix: "", see: "", at: "", bad: "", good: "" } }

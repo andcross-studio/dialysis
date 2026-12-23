@@ -157,4 +157,27 @@ if (cd $g && blood pkg add csv) >$work/fetch 2>&1; then
 elif [ -n "${CI:-}" ]; then failed=1; cat $work/fetch
 else echo "skipped: a fetched package, as Blood's csv couldn't be fetched"; fi
 
+# places with no code in them. Each case is a set of rules of its own, over the same garden
+fresh placed; n=0
+for more in 'places: ["theme/", "nowhere/"]' 'places: ["nowhere/"], yet: [dialysis.Yet { place: "nowhere/", until: "it is built" }]' 'skip: ["nowhere/"]' 'places: ["theme/"], yet: [dialysis.Yet { place: "theme/", until: "it is built" }]'; do
+    n=$((n + 1)); ws=$work/pl$n; mkdir -p $ws/rules $ws/dialysis
+    cp code.blood read.blood rule.blood run.blood package.blood $ws/dialysis/
+    MORE=$more awk '{ sub(/, places: dialysis.places_of\(LAYERS\)/, ""); sub(/outside: \["std.sys.\*"\]/, "outside: [\"std.sys.*\"], " ENVIRON["MORE"]); print }' example/rules/rules.blood >$ws/rules/rules.blood
+    printf 'Package { name: "rules", entry: "rules.main", deps: [Dep { name: "dialysis", caps: [.Fs, .Process, .Stdio] }] }\n' >$ws/rules/package.blood
+    echo 'Workspace { members: ["dialysis", "rules"] }' >$ws/workspace.blood
+    (cd $ws && blood build rules.main -o ../placing$n) >$work/placing-build 2>&1 || { failed=1; cat $work/placing-build; }
+done
+try place-empty 2 $work/placing1 $g --today $g.tsv
+says place-empty "there is no code at nowhere/, where the rules look"
+try place-yet 0 $work/placing2 $g --today $g.tsv
+says place-yet "note: no code yet at nowhere/ (until it is built)"
+try skip-empty 0 $work/placing3 $g --today $g.tsv
+says skip-empty "note: no code to judge at \`nowhere/\`, skipped"
+try place-come 1 $work/placing4 $g --today $g.tsv
+says place-come "warning: there is code at \`theme/\` now"
+# warnings are in the report, and nothing is printed beside it
+try place-json 1 $work/placing4 $g --today $g.tsv --json
+says place-json '"warnings":["there is code at `theme/` now'
+[ "$(wc -l <$work/place-json)" -eq 1 ] || { failed=1; echo "FAILED: something is printed beside the JSON"; cat $work/place-json; }
+
 [ $failed = 0 ] && echo "all is well" || exit 1

@@ -43,5 +43,5 @@ fn all() -> Vec<dialysis.Rule> {
 }
 
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
-    dialysis.run(dialysis.Project { rules: all(), outside: ["std.sys.*"] }, std.os.args())
+    dialysis.run(dialysis.Project { rules: all(), outside: ["std.sys.*"], places: dialysis.places_of(LAYERS) }, std.os.args())
 }

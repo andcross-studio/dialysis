@@ -1,10 +1,12 @@
 # Changes
 
-## 0.2.0 (not out yet)
+## 0.2.0
 
 - **With `--json`, warnings are in the report,** as `warnings`. Before, they were printed after it as plain text, which broke whatever read the output. If you looked for those lines, look in the report now.
 - **A rule that looks where there is no code stops the run,** if you list the places your rules look in under `places`. For code that is still to come, say so in `yet`, with what it waits for.
 - **A `home` or a `skip` with no code in it is noted** at the end of a run. The status doesn't change.
+- **`reached` goes through a type only from code that may make one.** Code that only named a struct used to be told off for what the struct's fields begin with.
+- **For your own rules:** `c.file(name)` says which file a definition is in, and `quoted(source)` gives the strings written in it.
 
 ## 0.1.1
 

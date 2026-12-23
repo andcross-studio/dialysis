@@ -8,8 +8,10 @@
 ///   <rules> DIR --today FILE --moved RULE OLD NEW      an offence is elsewhere or renamed, each `file:name`: one line for one line
 namespace dialysis
 
-/// `outside`: the names from elsewhere that the rules ask about. `skip`: places in the workspace that no rule judges.
-pub struct Project { pub rules: Vec<Rule>, pub refusals: Vec<Refusal> = [], pub excepts: Vec<Except> = [], pub outside: Vec<str> = [], pub skip: Vec<str> = [] }
+/// `outside`: the names from elsewhere that the rules ask about. `skip`: places in the workspace that no rule judges. `places`: every place that a rule's
+/// own function looks in, its layers' among them (`places_of`). One with no code in it ends the run, unless `yet` says what it waits for. A `home` or a
+/// `skip` with none is only told of, unless it's listed here too.
+pub struct Project { pub rules: Vec<Rule>, pub refusals: Vec<Refusal> = [], pub excepts: Vec<Except> = [], pub outside: Vec<str> = [], pub skip: Vec<str> = [], pub places: Vec<str> = [], pub yet: Vec<Yet> = [] }
 
 fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(s) } }
 
@@ -30,10 +32,20 @@ fn sure(found: [Finding], rules: [Rule]) fails { Unread } {
     for f in found { if f.what.starts_with(UNSURE) { fail Unread { why: "${rules[f.rule].name} ${f.what}" } } }
 }
 
-fn show(found: [Finding], rules: [Rule], json: bool, unseen: [str]) needs { std.sys.Stdio } {
+/// Fails when a rule looks where there is no code.
+fn placed(p: Project, c: Code) -> Empties fails { Unread } {
+    let spared: Vec<Spared> = []
+    for r in p.rules { for h in r.home.split(" ") { spared.push(Spared { place: h.clone(), whose: "the home of ${r.name}" }) } }
+    for s in p.skip { spared.push(Spared { place: s.clone(), whose: "skipped" }) }
+    let e = empties(c, p.places, spared, p.yet)
+    if e.nowhere.len() > 0 { fail Unread { why: "there is no code at ${std.text.join(e.nowhere, ", ")}, where the rules look, so they'd find nothing there and say nothing. If it moved, say where to; if it's still to come, put it in `yet` with what it waits for" } }
+    e
+}
+
+fn show(found: [Finding], rules: [Rule], json: bool, unseen: [str], e: Empties, wrong: [str]) needs { std.sys.Stdio } {
     if json {
         let all = [Told { rule: rules[f.rule].name.clone(), name: f.name.clone(), file: f.file.clone(), line: f.line, message: f.what.clone(), why: rules[f.rule].why.clone(), fix: rules[f.rule].fix.clone(), see: rules[f.rule].see.clone() } for f in found]
-        say(std.json.encode(Report { count: all.len(), findings: move all, unjudged: unseen.to_vec() }))
+        say(std.json.encode(Report { count: all.len(), findings: move all, unjudged: unseen.to_vec(), none_yet: e.waiting.clone(), empty: e.idle.clone(), warnings: wrong.to_vec() }))
         return
     }
     for i in 0..rules.len() {
@@ -51,7 +63,7 @@ fn show(found: [Finding], rules: [Rule], json: bool, unseen: [str]) needs { std.
 struct Told { rule: str, name: str, file: str, line: u64, message: str, why: str, fix: str, see: str }
 
 @derive(std.Json)
-struct Report { count: u64, findings: Vec<Told>, unjudged: Vec<str> }
+struct Report { count: u64, findings: Vec<Told>, unjudged: Vec<str>, none_yet: Vec<str>, empty: Vec<str>, warnings: Vec<str> }
 
 fn after(args: [str], flag: str) -> str {
     for i in 0..args.len() { if args[i] == flag && i + 1 < args.len() { return args[i + 1].clone() } }
@@ -122,7 +134,9 @@ pub fn run(p: Project, args: [str]) -> u8 needs { std.sys.Process, std.sys.Fs, s
         let c = read(args[0], p.outside, mut unseen)?
         let found = judge(c, p.rules, p.skip)
         sure(found, p.rules)?
+        let e = placed(p, c)?
         let wrong = excuse(mut found, p.rules, p.excepts)
+        for u in e.wrong { wrong.push(u.clone()) }
         let place = after(args, "--owe")
         if !place.is_empty() { return owe(c, p, found, place) }
         let file = after(args, "--today")
@@ -147,13 +161,15 @@ pub fn run(p: Project, args: [str]) -> u8 needs { std.sys.Process, std.sys.Fs, s
         }
         if !file.is_empty() && has(args, "--head") { for w in risen(today, head) { wrong.push(w.clone()) } }
         let (over, kept) = ratchet(found, p.rules, today)
-        show(over, p.rules, has(args, "--json"), unseen)
+        show(over, p.rules, has(args, "--json"), unseen, e, wrong)
+        if e.waiting.len() > 0 && !has(args, "--json") { say("note: no code yet at ${std.text.join(e.waiting, ", ")}") }
+        if e.idle.len() > 0 && !has(args, "--json") { say("note: no code to judge at ${std.text.join(e.idle, "; ")}. If it moved, say where to") }
         if unseen.len() > 0 && !has(args, "--json") {
             let some = [unseen[i].clone() for i in 0..if unseen.len() < 5 { unseen.len() } else { 5 }]
             say("note: not judged, as Blood doesn't count ${if unseen.len() == 1 { "this file" } else { "these ${unseen.len()} files" }} in the workspace: ${std.text.join(some, ", ")}${if unseen.len() > 5 { " .." } else { "" }}")
         }
         if over.len() > 0 && !has(args, "--json") { say("An old offence that only moved, or has a new name, is told with --moved RULE OLD_FILE:NAME NEW_FILE:NAME") }
-        for w in wrong { say("warning: $w") }
+        if !has(args, "--json") { for w in wrong { say("warning: $w") } }
         let total = tally(found, p.rules, today)
         if !has(args, "--json") && (over.len() > 0 || wrong.len() > 0) { say("${over.len()} new. $total") }
         if over.len() > 0 || wrong.len() > 0 { return 1 }
@@ -180,7 +196,7 @@ fn owe(c: Code, p: Project, found: [Finding], place: str) -> u8 needs { std.sys.
         return 2
     }
     let its = [f.clone() for f in found if at_place(f.file, place)]
-    show(its, p.rules, false, [])
+    show(its, p.rules, false, [], Empties {}, [])
     say("$place owes ${its.len()} of the ${offences(found.len())} to go")
     0
 }
