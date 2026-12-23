@@ -3,6 +3,8 @@
 Architecture rules for [Blood](https://blood-lang.org), written in Blood. You write down where things belong; when someone breaks it, they're told why it matters, what to write instead, and where that is
 done well.
 
+![Dialysis: architecture rules for Blood, written in Blood. A broken rule prints why it matters, what to write instead, and where it's done well.](art/dialysis.png)
+
 ```
 $ ./garden-rules example/garden --today example/rules/today.tsv
 page/page.blood:18: warning lint[clock] `garden.page.is_dry` names `std.sys.Clock`
