@@ -1,5 +1,7 @@
 # Dialysis
 
+[![BloodPkg](https://bloodpkg.org/badge/andcross-studio/dialysis.svg)](https://bloodpkg.org/pkg/andcross-studio/dialysis/)
+
 Architecture rules for [Blood](https://blood-lang.org), written in Blood. You write down where things belong; when someone breaks it, they're told why it matters, what to write instead, and where that is
 done well.
 
