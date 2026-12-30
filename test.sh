@@ -2,6 +2,8 @@
 # Everything the README says Dialysis does, tried: the library's own tests, then the garden's rules from the outside.
 set -eu
 cd "$(dirname "$0")"
+want=$(cat .blood-version); have=$(blood --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+[ "$have" = "$want" ] || { echo "test.sh: this needs Blood $want (https://github.com/anomalyco/blood/releases), and blood here is ${have:-missing}" >&2; exit 2; }
 work=build/test; rm -rf "$work"; mkdir -p "$work"
 blood check
 (cd example/garden && blood check)
@@ -179,5 +181,9 @@ says place-come "warning: there is code at \`theme/\` now"
 try place-json 1 $work/placing4 $g --today $g.tsv --json
 says place-json '"warnings":["there is code at `theme/` now'
 [ "$(wc -l <$work/place-json)" -eq 1 ] || { failed=1; echo "FAILED: something is printed beside the JSON"; cat $work/place-json; }
+
+echo "--- how long the rules take, on $(uname -sm)"
+time ./garden-rules $garden --today $list || failed=1
+time ./garden-rules $garden --today $list || failed=1
 
 [ $failed = 0 ] && echo "all is well" || exit 1
