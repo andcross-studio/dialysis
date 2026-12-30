@@ -48,7 +48,7 @@ git apply -R example/break.patch
 ```
 
 [`example/garden`](example/garden) is the app and [`example/rules`](example/rules) holds its three rules: only the host reads the clock, only the theme makes a colour, and the theme never leans on a page.
-`./test.sh` runs every test, and tries what this page says.
+`./test.sh` runs every test, and tries what this page says. Run it before you merge.
 
 ## Add it to your project
 
