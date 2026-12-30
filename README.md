@@ -38,7 +38,7 @@ dialysis.Rule {
 You need [Blood 0.0.20](https://github.com/anomalyco/blood#get-started) and Clang 16 or later.
 
 ```sh
-git clone https://github.com/andcross-studio/dialysis && cd dialysis
+git clone https://github.com/future-church-company/dialysis && cd dialysis
 blood build rules.main -o garden-rules
 ./garden-rules example/garden --today example/rules/today.tsv      # ok: nothing new
 
@@ -56,8 +56,8 @@ Your rules are a small program of their own, beside your code:
 
 ```sh
 blood new rules && cd rules
-blood pkg add github:andcross-studio/dialysis@v0.2.0 --caps Fs,Process,Stdio
-curl -fsSL https://raw.githubusercontent.com/andcross-studio/dialysis/v0.2.0/example/rules/rules.blood > main.blood
+blood pkg add github:future-church-company/dialysis@v0.2.0 --caps Fs,Process,Stdio
+curl -fsSL https://raw.githubusercontent.com/future-church-company/dialysis/v0.2.0/example/rules/rules.blood > main.blood
 ```
 
 Now change `main.blood`: put your own places and names where the garden's are. Then `blood build -o ../app-rules`, and `../app-rules DIR` judges the workspace in that folder. Dialysis reads your files, runs `blood` and
